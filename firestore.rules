@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Diagnostic Connectivity check gate
+    match /test/{documentId} {
+      allow read: if true;
+    }
+
+    // --- REUSABLE SECURITY PROSPECTS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isPartner() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'partner';
+    }
+
+    function isRestorer() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'restorer';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- SYSTEM TYPE BLUEPRINTS ---
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() <= 128
+          && data.email is string && data.email.size() <= 256
+          && data.displayName is string && data.displayName.size() <= 256
+          && data.role is string && (data.role == 'user' || data.role == 'admin' || data.role == 'partner' || data.role == 'restorer');
+    }
+
+    function isValidOrder(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.userId is string && data.userId.size() <= 128
+          && data.customerName is string && data.customerName.size() <= 256
+          && data.dateCreated is string && data.dateCreated.size() <= 64
+          && data.serviceType is string && data.serviceType.size() <= 256
+          && data.itemCount is number && data.itemCount >= 0
+          && data.deliveryStatus is string && data.deliveryStatus.size() <= 64
+          && data.restorationStage is string && data.restorationStage.size() <= 64
+          && data.otpVerified is bool;
+    }
+
+    // Checking optional parameters as string inside validation bounds
+    function isValidAppointment(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.userId is string && data.userId.size() <= 128
+          && data.customerName is string && data.customerName.size() <= 256
+          && data.address is string && data.address.size() <= 1024
+          && data.city is string && data.city.size() <= 128
+          && data.scheduledDate is string && data.scheduledDate.size() <= 64
+          && data.timeSlot is string && data.timeSlot.size() <= 128
+          && data.status is string && data.status.size() <= 64;
+    }
+
+    function isValidFileItem(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.name is string && data.name.size() <= 256
+          && data.type is string && (data.type == 'image' || data.type == 'video' || data.type == 'audio' || data.type == 'album')
+          && data.originalUrl is string && data.originalUrl.size() <= 2048
+          && data.restoredUrl is string && data.restoredUrl.size() <= 2048
+          && data.dateAdded is string && data.dateAdded.size() <= 64
+          && data.userId is string && data.userId.size() <= 128;
+    }
+
+    function isValidFamilyVault(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.title is string && data.title.size() <= 256
+          && data.category is string && (data.category == 'wedding' || data.category == 'childhood' || data.category == 'heritage' || data.category == 'general')
+          && data.coverUrl is string && data.coverUrl.size() <= 2048
+          && data.createdDate is string && data.createdDate.size() <= 64
+          && data.ownerId is string && data.ownerId.size() <= 128;
+    }
+
+    function isValidNotification(data) {
+      return data.id is string && data.id.size() <= 128
+          && data.userId is string && data.userId.size() <= 128
+          && data.title is string && data.title.size() <= 256
+          && data.message is string && data.message.size() <= 1024
+          && data.type is string && data.type.size() <= 64
+          && data.date is string && data.date.size() <= 64
+          && data.isRead is bool;
+    }
+
+    function isValidS3Upload(data) {
+      return data.userId is string && data.userId.size() <= 128
+          && data.fileName is string && data.fileName.size() <= 256
+          && data.fileType is string && data.fileType.size() <= 128
+          && data.s3Url is string && data.s3Url.size() <= 2048
+          && data.key is string && data.key.size() <= 1024
+          && data.bucket is string && data.bucket.size() <= 256
+          && data.region is string && data.region.size() <= 64;
+    }
+
+    // --- COLLECTION GATES ---
+
+    function isOwnerOrPresetAarav(userId) {
+      return isSignedIn() && (userId == request.auth.uid || (userId == 'user-01' && request.auth.token.email == 'itzmebalustrade@gmail.com'));
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow delete: if isSignedIn() && isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.userId);
+      allow get: if isSignedIn() && (isAdmin() || isPartner() || isRestorer());
+      allow list: if isOwnerOrPresetAarav(resource.data.userId);
+      allow list: if isSignedIn() && (isAdmin() || isPartner() || isRestorer());
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin()) && isValidOrder(incoming());
+      allow update: if (isSignedIn() && isAdmin()) ||
+        (isSignedIn() && isOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['rating']) && isValidOrder(incoming())) ||
+        (isSignedIn() && isPartner() && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'eta', 'assignedPartnerId', 'pickupOtp', 'otpVerified', 'restorationStage']) && isValidOrder(incoming())) ||
+        (isSignedIn() && isRestorer() && incoming().diff(existing()).affectedKeys().hasOnly(['restorationStage']) && isValidOrder(incoming()));
+      allow delete: if isSignedIn() && isAdmin();
+    }
+
+    match /appointments/{appointmentId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.userId);
+      allow get: if isSignedIn() && (isAdmin() || isPartner());
+      allow list: if isOwnerOrPresetAarav(resource.data.userId);
+      allow list: if isSignedIn() && (isAdmin() || isPartner());
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin()) && isValidAppointment(incoming());
+      allow update: if (isSignedIn() && isAdmin()) || (isSignedIn() && isPartner() && incoming().diff(existing()).affectedKeys().hasOnly(['status']) && isValidAppointment(incoming()));
+      allow delete: if isSignedIn() && isAdmin();
+    }
+
+    match /files/{fileId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.userId);
+      allow get: if isSignedIn() && (isAdmin() || isRestorer());
+      allow get: if resource.data.isShared == true;
+      allow list: if isOwnerOrPresetAarav(resource.data.userId);
+      allow list: if isSignedIn() && (isAdmin() || isRestorer());
+      allow create: if isSignedIn() && (isAdmin() || isRestorer() || incoming().userId == request.auth.uid) && isValidFileItem(incoming());
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && isValidFileItem(incoming());
+      allow delete: if isSignedIn() && isAdmin();
+    }
+
+    match /albums/{albumId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.ownerId);
+      allow get: if isSignedIn() && (isAdmin() || (resource.data.sharedWith != null && resource.data.sharedWith.hasAny([request.auth.token.email])));
+      allow list: if isOwnerOrPresetAarav(resource.data.ownerId);
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && incoming().ownerId == request.auth.uid && isValidFamilyVault(incoming());
+      allow update: if (isSignedIn() && isAdmin()) || (isSignedIn() && isOwner(existing().ownerId) && incoming().ownerId == existing().ownerId && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'coverUrl', 'sharedWith']) && isValidFamilyVault(incoming()));
+      allow delete: if isSignedIn() && (isOwner(resource.data.ownerId) || isAdmin());
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.userId);
+      allow get: if isSignedIn() && isAdmin();
+      allow list: if isOwnerOrPresetAarav(resource.data.userId);
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin() || isPartner() || isRestorer()) && isValidNotification(incoming());
+      allow update: if isSignedIn() && isOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) && isValidNotification(incoming());
+      allow delete: if isSignedIn() && (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    match /s3_uploads/{uploadId} {
+      allow get: if isOwnerOrPresetAarav(resource.data.userId);
+      allow get: if isSignedIn() && isAdmin();
+      allow list: if isOwnerOrPresetAarav(resource.data.userId);
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin()) && isValidS3Upload(incoming());
+      allow delete: if isSignedIn() && isAdmin();
+    }
+    }
+  }
+}
